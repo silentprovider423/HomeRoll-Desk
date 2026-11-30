@@ -138,6 +138,34 @@ enum SelfTest {
         lib.select(.library)
     }
 
+    /// Person und Album laden monatsweise wie die Mediathek (HomeRoll-Desk #16): Monate sofort, Fotos beim Nachladen,
+    /// Summe = Serverzahl, keine 5000er-Grenze mehr.
+    static func peopleAlbumTest() async {
+        await lib.loadAlbums(); await lib.loadPeople()
+        func check(_ s: Source, expected: Int?, _ name: String) async {
+            let t0 = Date()
+            lib.select(s)
+            let shown = await waitFor(15) { !lib.loading && lib.sectionsSource == s && !lib.sections.isEmpty }
+            let first = Date().timeIntervalSince(t0)
+            log("\(name): Monate sofort", shown && lib.sections.allSatisfy { $0.bucket != nil },
+                "\(lib.sections.count) Monate nach \(String(format: "%.2f", first)) s")
+            for i in lib.sections.indices { lib.ensureLoaded(i) }
+            let all = await waitFor(30) { lib.sections.allSatisfy { $0.assets != nil } }
+            let sum = lib.sections.reduce(0) { $0 + ($1.assets?.count ?? 0) }
+            log("\(name): alle Fotos", all && (expected == nil || sum == expected!), "\(sum) geladen, Server \(expected.map(String.init) ?? "?")")
+            snap("person-album-\(name)")
+        }
+        if let p = lib.people.first {
+            struct S: Decodable { let assets: Int }
+            let n: S? = try? await ImmichClient.shared.request("people/\(p.id)/statistics")
+            await check(.person(p.id, p.name), expected: n?.assets, "Person")
+        }
+        if let a = lib.albums.max(by: { $0.assetCount < $1.assetCount }) {
+            await check(.album(a.id, a.albumName), expected: nil, "Album \(a.albumName) (\(a.assetCount))")
+        }
+        lib.select(.library)
+    }
+
     /// Eigene Rückblicke (HomeRoll-Desk #14): anlegen, Reihenfolge, entfernen, abspielen – danach wieder löschen.
     static func memoriesTest() async {
         _ = await waitFor(20) { !lib.sections.isEmpty }
@@ -347,6 +375,11 @@ enum SelfTest {
             await serverFoldersTest()
             return finish()
         }
+        // nur Person/Album monatsweise (HomeRoll-Desk #16): FOTOS_SELFTEST_ONLY=people
+        if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "people" {
+            await peopleAlbumTest()
+            return finish()
+        }
         // nur Suche nach Sammlungen (HomeRoll-Desk #12): FOTOS_SELFTEST_ONLY=search
         if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "search" {
             await searchCollectionsTest()
@@ -370,6 +403,16 @@ enum SelfTest {
         // nur Alben-Übersicht mit Ordnern + Sortierung: FOTOS_SELFTEST_ONLY=folders
         if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "folders" {
             await foldersTest()
+            return finish()
+        }
+        // nur Einzelansicht mit einer Leiste (HomeRoll-Desk #15): FOTOS_SELFTEST_ONLY=viewer
+        if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "viewer" {
+            if let la = lib.sections[last].assets?.last(where: \.isImage), let lp = lib.indexPath(la.id) {
+                lib.open(lp); await wait(3)
+                log("Einzelansicht: Leiste", lib.viewer != nil, NSApp.mainWindow?.title ?? "")
+                snap("viewer-leiste")
+                lib.viewer = nil; await wait(1)
+            }
             return finish()
         }
         await scrollBenchmark()

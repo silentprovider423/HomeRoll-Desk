@@ -78,37 +78,14 @@ struct ViewerView: View {
                 } else { ProgressView() }
                 KeyCatcher { key in handle(key) }.frame(width: 0, height: 0)
             }
-            .overlay(alignment: .top) {
-                if let a {
-                    HStack(spacing: 14) {
-                        Button { lib.closeViewer() } label: { Image(systemName: "chevron.left") }.help("Back (Space)")
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(Fmt.relativeDay(a.date, fallback: Fmt.dayLongMonthYear)).font(.headline)
-                            Text([Fmt.time.string(from: a.date), a.city].compactMap { $0 }.joined(separator: " · "))
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button { Task { await lib.toggleFavorite() } } label: {
-                            Image(systemName: a.isFavorite ? "heart.fill" : "heart")
-                        }.disabled(!AccountStore.shared.canWrite).help("Favorite (.)")
-                        Button { InfoWindow.show() } label: { Image(systemName: "info.circle") }.help("Info (⌘I)")
-                        if a.isImage {
-                            Button("Edit") { lib.edit() }.disabled(!AccountStore.shared.canWrite).help("Edit (↩)")
-                        }
-                    }
-                    .buttonStyle(.borderless)
-                    .font(.title3)
-                    .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(.ultraThinMaterial)
-                }
-            }
+            // Zurück, Datum, Herz, Info und Bearbeiten stehen jetzt in der Fensterleiste (HomeRoll-Desk #15)
         }
         .overlay(alignment: .topLeading) {
             if let a, a.isLivePhoto, a.isImage {
                 LiveBadge(mode: live, onHover: { hoverPlay = $0 && live == .live }) { m in
                     live = m; LiveMode.set(m, for: a.id); hoverPlay = false
                 }
-                .padding(.leading, 16).padding(.top, 62)
+                .padding(.leading, 16).padding(.top, 16)
             }
         }
         .onAppear {

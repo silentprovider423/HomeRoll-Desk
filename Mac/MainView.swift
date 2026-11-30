@@ -19,8 +19,9 @@ struct MainView: View {
             } detail: {
                 detail
             }
-            .navigationTitle(lib.source.title)
-            .navigationSubtitle(subtitle)
+            // Einzelansicht: Datum und Uhrzeit/Ort stehen oben in der einen Leiste (HomeRoll-Desk #15)
+            .navigationTitle(viewed.map { Fmt.relativeDay($0.date, fallback: Fmt.dayLongMonthYear) } ?? lib.source.title)
+            .navigationSubtitle(viewed.map { [Fmt.time.string(from: $0.date), $0.city].compactMap { $0 }.joined(separator: " · ") } ?? subtitle)
             .searchable(text: $query, placement: .toolbar, prompt: "Search")
             .searchFocused($searchFocused)
             // wie auf dem iPhone: passende Ordner, Alben und Personen schon beim Tippen (HomeRoll-Desk #12)
@@ -91,6 +92,9 @@ struct MainView: View {
         lib.select(s)
     }
 
+    /// Das in der Einzelansicht gezeigte Foto (nil = Raster)
+    private var viewed: Asset? { lib.viewer.flatMap { lib.asset(at: $0) } }
+
     private var subtitle: String {
         if lib.source.isOverview { return "" }
         let n = lib.totalCount
@@ -139,7 +143,9 @@ struct MainView: View {
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .navigation) {
             // Zurück zur Übersicht wie in Photos (Album → Alben, Person → Personen …)
-            if lib.canGoBack && lib.viewer == nil {
+            if lib.viewer != nil {
+                Button { lib.closeViewer() } label: { Label("Back", systemImage: "chevron.left") }.help("Back (Space)")
+            } else if lib.canGoBack {
                 Button { lib.goBack() } label: { Label("Back", systemImage: "chevron.left") }.help("Back (⌘[)")
             }
         }
@@ -167,8 +173,14 @@ struct MainView: View {
                 Button { Task { await lib.play() } } label: { Label("Play Memory", systemImage: "play.fill") }
                     .help("Play Memory")
             }
+            if let a = viewed, a.isImage {
+                Button { Task { await lib.rotate(clockwise: false) } } label: { Label("Rotate", systemImage: "rotate.left") }
+                    .disabled(!accounts.canWrite).help("Rotate (⌘R)")
+            }
             Button { InfoWindow.show() } label: { Label("Info", systemImage: "info.circle") }.help("Info (⌘I)")
-            Button { Task { await lib.toggleFavorite() } } label: { Label("Favorite", systemImage: "heart") }
+            Button { Task { await lib.toggleFavorite() } } label: {
+                Label("Favorite", systemImage: viewed?.isFavorite == true ? "heart.fill" : "heart")
+            }
                 .disabled(!accounts.canWrite || lib.targets.isEmpty).help("Favorite (.)")
             // wie in Fotos: Teilen-Menü des Mac (AirDrop, Nachrichten …); Exportieren steht im Ablage-Menü (#13)
             Button { Sharing.share(lib.targets) } label: { Label("Share", systemImage: "square.and.arrow.up") }
@@ -176,6 +188,9 @@ struct MainView: View {
             if accounts.canImport {
                 Button { Transfer.chooseAndImport() } label: { Label("Import", systemImage: "square.and.arrow.down") }
                     .help("Import (⇧⌘I)")
+            }
+            if let a = viewed, a.isImage {
+                Button("Edit") { lib.edit() }.disabled(!accounts.canWrite).help("Edit (↩)")
             }
             AccountMenu()
         }

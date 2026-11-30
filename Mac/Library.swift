@@ -73,6 +73,7 @@ struct GridSection: Identifiable {
     var assets: [Asset]?         // nil = noch nicht geladen
 }
 
+
 @MainActor @Observable
 final class Library {
     static let shared = Library()
@@ -122,10 +123,12 @@ final class Library {
     @ObservationIgnored var onScrollToSection: ((Int) -> Void)?
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var inflight: Set<Int> = []
+    /// Abfrage für die Monate der aktuellen Quelle (Mediathek, Person oder Album)
+    @ObservationIgnored private var bucketFilter = ImmichClient.libraryQuery
     @ObservationIgnored private var index: [String: IndexPath] = [:]
     @ObservationIgnored private var tagIDs: [String: String] = [:]
     /// Zu welcher Ansicht `sections` gerade gehört (bei Verbindungsaussetzern bleibt das Raster dann stehen)
-    @ObservationIgnored private var sectionsSource: Source?
+    @ObservationIgnored private(set) var sectionsSource: Source?
     /// Laden scheiterte an der Verbindung (kurzer WLAN-Aussetzer, Aufwachen, Server weg …) → kein Fehlerfenster,
     /// sondern Hinweis in der Symbolleiste und in der Fußzeile; die App versucht es selbst neu (2/5/15 s, danach
     /// jede Minute, sofort wenn das Netz zurück ist oder der Mac aufwacht). Fehler bei Aktionen bleiben Fenster.
@@ -211,8 +214,9 @@ final class Library {
                 return
             }
             #endif
-            if source == .library {
-                let d = try await api.bucketsData()
+            if let q = bucketQuery(source) {
+                bucketFilter = q
+                let d = try await api.bucketsData(q)
                 let buckets = try JSONDecoder().decode([TimeBucket].self, from: d)
                 guard g == generation else { return }
                 sections = buckets.sorted { $0.timeBucket < $1.timeBucket }.map {
@@ -307,8 +311,19 @@ final class Library {
         }
     }
 
+    /// Quellen, die wie die Mediathek monatsweise beim Scrollen laden (Person, Album – HomeRoll-Desk #16)
+    private func bucketQuery(_ s: Source) -> [String: String]? {
+        switch s {
+        case .library: ImmichClient.libraryQuery
+        case .person(let id, _): ["personId": id, "visibility": "timeline", "withStacked": "true"]
+        case .album(let id, _): ["albumId": id, "withStacked": "true"]
+        default: nil
+        }
+    }
+
     private func fetch(_ s: Source) async throws -> [Asset] {
-        func f(_ filter: [String: Any], _ size: Int = 5000) async throws -> [Asset] {
+        // früher 5000 – große Favoriten/Videos/Orte wurden abgeschnitten (HomeRoll-Desk #16)
+        func f(_ filter: [String: Any], _ size: Int = 200_000) async throws -> [Asset] {
             try await api.search(filter: filter, size: size).map(\.asset)
         }
         switch s {
@@ -334,7 +349,7 @@ final class Library {
         case .folder(let p): return await FolderStore.shared.assets(p)
         case .smart(let id, _):
             guard let sa = SmartAlbums.shared.albums.first(where: { $0.id == id }) else { return [] }
-            return try await f(sa.filter, 5000)
+            return try await f(sa.filter)
         case .library, .people, .albums, .memories, .map, .duplicates, .folderList: return []
         }
     }
@@ -379,7 +394,7 @@ final class Library {
                 return
             }
             #endif
-            guard let d = try? await api.bucketData(b) else { return }
+            guard let d = try? await api.bucketData(b, bucketFilter) else { return }
             let assets = await Task.detached { ImmichClient.decodeBucket(d) ?? [] }.value
             guard g == generation, sections.indices.contains(s) else { return }
             sections[s].assets = assets
@@ -503,7 +518,9 @@ final class Library {
     /// Rückblick abspielen – der gerade gezeigte oder einer aus der Übersicht.
     func play(_ s: Source? = nil) async {
         let s = s ?? source
-        var list = s == source ? sections.flatMap { $0.assets ?? [] } : ((try? await fetch(s)) ?? [])
+        // Person/Album laden monatsweise: nur wenn wirklich alles da ist, das Raster nehmen
+        let complete = s == source && sections.allSatisfy { $0.assets != nil }
+        var list = complete ? sections.flatMap { $0.assets ?? [] } : ((try? await fetch(s)) ?? [])
         guard !list.isEmpty else { return }
         var mood = MemoryMood.gentle, myID: String?, title = s.title
         if case .myMemory(let id, _) = s, let m = MyMemories.shared.memory(id) {

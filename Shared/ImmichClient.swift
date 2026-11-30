@@ -278,12 +278,15 @@ final class ImmichClient: NSObject, URLSessionDelegate, @unchecked Sendable {
     // MARK: Endpunkte
 
     /// Monatsliste als Rohdaten (die Zeitleiste merkt sie sich auf dem iPhone, siehe TimelineStore).
-    func bucketsData() async throws -> Data {
+    /// Standard = Mediathek. Mit `filter` (personId bzw. albumId) dieselben Monate nur für eine Person oder ein Album
+    /// (HomeRoll-Desk #16: so lädt eine Person monatsweise beim Scrollen statt alles vorab, ohne 5000er-Grenze).
+    static let libraryQuery = ["visibility": "timeline", "withStacked": "true", "withPartners": "true"]
+    func bucketsData(_ filter: [String: String] = ImmichClient.libraryQuery) async throws -> Data {
         // withPartners: Fotos aus der Geteilten Mediathek (nur Partner mit „in Mediathek zeigen“)
-        try await raw("timeline/buckets", query: ["visibility": "timeline", "withStacked": "true", "withPartners": "true"])
+        try await raw("timeline/buckets", query: filter)
     }
-    func bucketData(_ b: String) async throws -> Data {
-        try await raw("timeline/bucket", query: ["timeBucket": b, "visibility": "timeline", "withStacked": "true", "withPartners": "true"])
+    func bucketData(_ b: String, _ filter: [String: String] = ImmichClient.libraryQuery) async throws -> Data {
+        try await raw("timeline/bucket", query: filter.merging(["timeBucket": b]) { $1 })
     }
     /// Dekodieren außerhalb des Hauptthreads (2 000 Objekte ≈ 20 ms).
     nonisolated static func decodeBucket(_ d: Data) -> [Asset]? {
