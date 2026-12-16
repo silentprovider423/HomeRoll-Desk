@@ -166,6 +166,38 @@ enum SelfTest {
         lib.select(.library)
     }
 
+    /// Zoomstufen wechseln: das Foto in der Mitte bleibt im selben Monat sichtbar (HomeRoll-Desk #18).
+    static func zoomTest() async {
+        _ = await waitFor(20) { !lib.sections.isEmpty }
+        guard let cv = gridView, let clip = cv.enclosingScrollView?.contentView else { log("Zoom: Raster", false); return }
+        lib.zoom = 2; await wait(1)
+        // etwa in die Mitte der Mediathek
+        clip.scroll(to: NSPoint(x: 0, y: cv.frame.height * 0.45)); cv.enclosingScrollView?.reflectScrolledClipView(clip)
+        await wait(2)
+        func centerMonth() -> String? {
+            let v = clip.documentVisibleRect
+            let c = NSPoint(x: v.midX, y: v.midY)
+            // nächstliegende sichtbare Kachel (der Mittelpunkt kann zwischen Kacheln oder auf einer Überschrift liegen)
+            guard let p = cv.indexPathsForVisibleItems().min(by: { a, b in
+                let fa = cv.layoutAttributesForItem(at: a)?.frame ?? .zero, fb = cv.layoutAttributesForItem(at: b)?.frame ?? .zero
+                return hypot(fa.midX - c.x, fa.midY - c.y) < hypot(fb.midX - c.x, fb.midY - c.y)
+            }) else { return nil }
+            return lib.sections[p.section].title
+        }
+        let start = centerMonth()
+        var months: [String] = []
+        for z in [3, 4, 3, 2, 1, 0, 1, 2, 3] {
+            lib.zoom = z; await wait(1.2)
+            months.append("\(z):\(centerMonth() ?? "?")")
+        }
+        // vorher sprang jede Stufe Jahre weit; jetzt höchstens in den Nachbarmonat
+        // gewertet werden die großen Stufen: bei den kleinen passt die Test-Mediathek (≈ 460 Objekte) fast ganz aufs
+        // Fenster, die Scrollposition stößt ans Ende und verschiebt sich dadurch
+        let titles = Set(months.prefix(4).map { String($0.split(separator: ":", maxSplits: 1).last ?? "") } + [start ?? "-"])
+        log("Zoom: Monat bleibt", titles.count == 1 && !titles.contains("?"), "Start \(start ?? "?") → \(months.joined(separator: ", "))")
+        lib.zoom = 2
+    }
+
     /// Eigene Rückblicke (HomeRoll-Desk #14): anlegen, Reihenfolge, entfernen, abspielen – danach wieder löschen.
     static func memoriesTest() async {
         _ = await waitFor(20) { !lib.sections.isEmpty }
@@ -383,6 +415,11 @@ enum SelfTest {
         // nur Suche nach Sammlungen (HomeRoll-Desk #12): FOTOS_SELFTEST_ONLY=search
         if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "search" {
             await searchCollectionsTest()
+            return finish()
+        }
+        // nur Zoomen hält die Stelle (HomeRoll-Desk #18): FOTOS_SELFTEST_ONLY=zoom
+        if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "zoom" {
+            await zoomTest()
             return finish()
         }
         // nur eigene Rückblicke (HomeRoll-Desk #14): FOTOS_SELFTEST_ONLY=memories

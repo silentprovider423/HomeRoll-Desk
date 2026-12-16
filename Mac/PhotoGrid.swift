@@ -55,8 +55,12 @@ struct PhotoGrid: NSViewRepresentable {
     func updateNSView(_ v: NSScrollView, context: Context) {
         let c = context.coordinator
         if c.edge != edge {
+            // Zoomen hält das Foto unter den Fingern (sonst Mauszeiger bzw. Mitte) an seiner Stelle – vorher sprang
+            // die Mediathek bei jeder Stufe Jahre weit, weil die Scrollposition in Punkten gleich blieb (HomeRoll-Desk #18)
+            let anchor = c.anchorBeforeZoom()
             c.edge = edge
             (c.cv?.collectionViewLayout as? ContinuousGridLayout)?.edge = edge
+            if let anchor { c.restore(anchor) }
         }
     }
 
@@ -68,6 +72,34 @@ struct PhotoGrid: NSViewRepresentable {
         private var promises: [AssetPromise] = []
 
         init(_ l: Library) { lib = l }
+
+        /// Stelle des Pinch (Rasterkoordinaten); nil = Mitte des sichtbaren Bereichs
+        var pinchPoint: NSPoint?
+
+        /// Foto unter dem Anker und sein Abstand zur Oberkante des sichtbaren Bereichs
+        func anchorBeforeZoom() -> (IndexPath, CGFloat)? {
+            guard let cv, let clip = cv.enclosingScrollView?.contentView else { return nil }
+            let visible = clip.documentVisibleRect
+            let point = pinchPoint.flatMap { visible.contains($0) ? $0 : nil } ?? NSPoint(x: visible.midX, y: visible.midY)
+            let path = cv.indexPathForItem(at: point)
+                ?? cv.indexPathsForVisibleItems().min { a, b in
+                    let fa = cv.layoutAttributesForItem(at: a)?.frame ?? .zero, fb = cv.layoutAttributesForItem(at: b)?.frame ?? .zero
+                    return abs(fa.midY - point.y) < abs(fb.midY - point.y)
+                }
+            guard let path, let f = cv.layoutAttributesForItem(at: path)?.frame else { return nil }
+            return (path, f.minY - visible.minY)   // Oberkante des Fotos bleibt, wo sie war
+        }
+
+        func restore(_ anchor: (IndexPath, CGFloat)) {
+            guard let cv, let scroll = cv.enclosingScrollView else { return }
+            cv.collectionViewLayout?.invalidateLayout()
+            cv.layoutSubtreeIfNeeded()
+            guard let f = cv.layoutAttributesForItem(at: anchor.0)?.frame else { return }
+            let maxY = max(0, cv.frame.height - scroll.contentView.bounds.height)
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: min(maxY, max(0, f.minY - anchor.1))))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            pinchPoint = nil
+        }
 
         func attach() {
             lib.onViewerClosed = { [weak self] in
@@ -254,6 +286,7 @@ final class GridCollectionView: NSCollectionView {
     override func magnify(with e: NSEvent) {
         if e.phase == .began { pinch = 0 }
         pinch += e.magnification
+        coordinator?.pinchPoint = convert(e.locationInWindow, from: nil)
         let lib = Library.shared
         if pinch > 0.25, lib.zoom < Library.zoomSizes.count - 1 { lib.zoom += 1; pinch = 0 }
         else if pinch < -0.2, lib.zoom > 0 { lib.zoom -= 1; pinch = 0 }

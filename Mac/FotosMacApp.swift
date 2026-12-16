@@ -22,7 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         if ProcessInfo.processInfo.environment["FOTOS_UPDATE_TEST"] != nil { MainActor.assumeIsolated { SelfTest.updateTest() }; return }
         #endif
-        MainActor.assumeIsolated { Updater.shared.checkAtLaunch() }
+        // im Selbsttest kein Update-Fenster (blockiert sonst den ganzen Lauf)
+        if ProcessInfo.processInfo.environment["FOTOS_SELFTEST"] == nil { MainActor.assumeIsolated { Updater.shared.checkAtLaunch() } }
         #if DEBUG
         MainActor.assumeIsolated { SelfTest.runIfRequested() }
         #endif
