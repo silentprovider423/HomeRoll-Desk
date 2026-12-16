@@ -105,6 +105,7 @@ struct MainView: View {
     @ViewBuilder private var detail: some View {
         ZStack {
             switch lib.source {
+            case .locked where !LockedFolder.open: LockedFolderGate(lib: lib).id(lib.lockedRevision)
             case .people: PeopleOverview(lib: lib)
             case .albums: AlbumsOverview(lib: lib)
             case .folderList(let p): FoldersOverview(lib: lib, path: p)
@@ -248,6 +249,7 @@ struct Sidebar: View {
                 ForEach(Source.otherTags, id: \.self) { t in item(.category(t), Source.icon(tag: t)) }
                 item(.duplicates, "square.on.square")
                 item(.hidden, "eye.slash")
+                item(.locked, "lock.rectangle.stack")
                 item(.trash, "trash")
             }
             Section("My Albums") {

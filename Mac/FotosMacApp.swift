@@ -19,6 +19,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
     func applicationDidFinishLaunching(_ n: Notification) {
         MainActor.assumeIsolated { PhotosSync.shared.startIfEnabled() }
+        // falls die App mit offenem gesperrten Ordner beendet wurde
+        Task { await ImmichClient.shared.lockSession() }
         #if DEBUG
         if ProcessInfo.processInfo.environment["FOTOS_UPDATE_TEST"] != nil { MainActor.assumeIsolated { SelfTest.updateTest() }; return }
         #endif

@@ -166,6 +166,34 @@ enum SelfTest {
         lib.select(.library)
     }
 
+    /// Gesperrter Ordner: PIN, Ordner öffnen, Foto hinein und wieder heraus, beim Verlassen gesperrt.
+    static func lockedTest() async {
+        guard let pin = ProcessInfo.processInfo.environment["FOTOS_TEST_PIN"] else { log("Gesperrt: FOTOS_TEST_PIN fehlt", false); return }
+        let api = ImmichClient.shared
+        log("Gesperrt: PIN", await LockedFolder.unlock(pin))
+        await api.lockSession()
+        _ = await waitFor(20) { !lib.sections.isEmpty }
+        for i in lib.sections.indices.suffix(2) { lib.ensureLoaded(i) }
+        _ = await waitFor(20) { lib.sections.suffix(2).contains { $0.assets != nil } }
+        guard let photo = lib.sections.compactMap(\.assets).flatMap({ $0 }).last(where: \.isImage) else { log("Gesperrt: Testfoto", false); return }
+        lib.selection = [photo.id]
+        await lib.moveToLocked()
+        log("Gesperrt: hineinbewegt", lib.error == nil, lib.status ?? lib.error ?? "")
+        lib.select(.locked)
+        var ok = await waitFor(20) { LockedFolder.open && !lib.loading && lib.totalCount > 0 }
+        log("Gesperrt: Ordner geöffnet", ok && lib.sections.flatMap { $0.assets ?? [] }.contains { $0.id == photo.id }, "\(lib.totalCount) Objekte, open=\(LockedFolder.open), loading=\(lib.loading), error=\(lib.error ?? "-"), source=\(lib.source)")
+        await wait(1.5); snap("50-gesperrt")
+        lib.selection = [photo.id]
+        await lib.removeFromLocked()
+        lib.select(.library)
+        ok = await waitFor(10) { !LockedFolder.open }
+        try? await Task.sleep(for: .seconds(1))
+        let elevated = (try? await api.authStatus())?.isElevated ?? true
+        log("Gesperrt: beim Verlassen gesperrt", ok && !elevated)
+        let back = try? await api.asset(photo.id)
+        log("Gesperrt: Foto wieder in der Mediathek", back?.visibility == "timeline", back?.visibility ?? "-")
+    }
+
     /// Zoomstufen wechseln: das Foto in der Mitte bleibt im selben Monat sichtbar (HomeRoll-Desk #18).
     static func zoomTest() async {
         _ = await waitFor(20) { !lib.sections.isEmpty }
@@ -415,6 +443,11 @@ enum SelfTest {
         // nur Suche nach Sammlungen (HomeRoll-Desk #12): FOTOS_SELFTEST_ONLY=search
         if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "search" {
             await searchCollectionsTest()
+            return finish()
+        }
+        // nur gesperrter Ordner (HomeRoll-Desk #17): FOTOS_SELFTEST_ONLY=locked, PIN des Testkontos in FOTOS_TEST_PIN
+        if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "locked" {
+            await lockedTest()
             return finish()
         }
         // nur Zoomen hält die Stelle (HomeRoll-Desk #18): FOTOS_SELFTEST_ONLY=zoom

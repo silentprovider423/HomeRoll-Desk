@@ -61,7 +61,12 @@ enum Menus {
         add(n == 1 ? "Share Link" : "Share Link for \(n) Items", "link") { await shareLink(lib) }
         add("Print…", "printer") { await Printing.printSelection() }
         m.addItem(.separator())
-        add(lib.source == .hidden ? "Unhide" : "Hide", lib.source == .hidden ? "eye" : "eye.slash", enabled: w) { await lib.toggleHidden() }
+        if lib.source == .locked {
+            add("Remove from Locked Folder", "lock.open", enabled: w) { await lib.removeFromLocked() }
+        } else {
+            add(lib.source == .hidden ? "Unhide" : "Hide", lib.source == .hidden ? "eye" : "eye.slash", enabled: w) { await lib.toggleHidden() }
+            add("Move to Locked Folder", "lock", enabled: w) { await lib.moveToLocked() }
+        }
         add(n == 1 ? "Delete" : "Delete \(n) Items", "trash", enabled: w) { await lib.trash() }
         if !w {
             m.addItem(.separator())

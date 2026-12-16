@@ -5,6 +5,7 @@ import Network
 /// Was gerade im Raster steht – Einträge der Seitenleiste wie in Apple Fotos (macOS 15, siehe MAC-PLAN.md §2).
 enum Source: Hashable {
     case library, recentlySaved, favorites, videos, livePhotos, hidden, trash
+    case locked                            // Immichs „Gesperrter Ordner“ (PIN, HomeRoll-Desk #17)
     case category(String)                  // Server-Tag „Kategorie/<name>“ (Kategorien-Add-on aus dem HomeRoll-Repo, server/)
     case album(String, String)             // ID, Name
     case person(String, String)            // ID, Name
@@ -20,7 +21,7 @@ enum Source: Hashable {
     var title: String {
         switch self {
         case .library: "Library"; case .recentlySaved: "Recently Saved"; case .favorites: "Favorites"
-        case .videos: "Videos"; case .livePhotos: "Live Photos"; case .hidden: "Hidden"; case .trash: "Recently Deleted"
+        case .videos: "Videos"; case .livePhotos: "Live Photos"; case .hidden: "Hidden"; case .trash: "Recently Deleted"; case .locked: "Locked Folder"
         case .category(let n): Self.displayName(tag: n); case .album(_, let n): n; case .person(_, let n): n.isEmpty ? "Unnamed" : n
         case .search(let q): "Search: “\(q)”"; case .people: "People"; case .albums: "Albums"
         case .memory(_, let t): t; case .myMemory(_, let t): t; case .city(let c): c; case .smart(_, let n): n
@@ -167,6 +168,8 @@ final class Library {
         if !keepHistory { backStack = [] }
         if s != .library { granularity = .all }
         guard s != source || sections.isEmpty else { return }
+        // gesperrten Ordner beim Verlassen wieder sperren
+        if source == .locked, s != .locked { LockedFolder.close(self) }
         source = s
         viewer = nil
         selection = []
@@ -175,6 +178,7 @@ final class Library {
     }
 
     func reset() {
+        LockedFolder.open = false
         generation += 1
         sections = []; index = [:]; selection = []; focused = nil; viewer = nil; albums = []; people = []; memories = []
         SmartAlbums.shared.reload()
@@ -199,6 +203,7 @@ final class Library {
         if source == .people { await loadPeople(); return }
         if source == .memories { memories = (try? await api.memories()) ?? []; return }
         if source == .map || source == .duplicates || source == .albums { return }   // eigene Ansichten laden selbst
+        if source == .locked, !LockedFolder.open { return }   // erst nach Touch ID + PIN (LockedFolderGate)
         loading = true
         defer { if g == generation { loading = false } }
         do {
@@ -330,7 +335,9 @@ final class Library {
         case .favorites: return try await f(["isFavorite": ["eq": true]])
         case .videos: return try await f(["type": ["eq": "VIDEO"]])
         case .livePhotos: return try await f(["isMotion": ["eq": true]])
-        case .hidden: return try await f(["visibility": ["eq": "archive"]])
+        // Gelöschtes gehört nach „Zuletzt gelöscht“, nicht zusätzlich hierher
+        case .hidden: return try await f(["visibility": ["eq": "archive"], "trashedAt": ["eq": NSNull()]])
+        case .locked: return try await f(["visibility": ["eq": "locked"], "trashedAt": ["eq": NSNull()]], 50_000)
         case .trash: return try await f(["trashedAt": ["ne": NSNull()]])
         case .recentlySaved:
             let since = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-30 * 86400))
@@ -548,6 +555,32 @@ final class Library {
             try await api.update(t.map(\.id), ["isFavorite": v])
             mutate(t.map(\.id)) { $0.isFavorite = v }
             if source == .favorites && !v { removeLocally(Set(t.map(\.id))) }
+        } catch { self.error = error.localizedDescription }
+    }
+
+    /// gesperrter Ordner geöffnet/geschlossen → Ansicht neu zeichnen
+    var lockedRevision = 0
+    func lockedChanged() { lockedRevision += 1 }
+
+    /// „In gesperrten Ordner bewegen“ – braucht eine schon einmal eingegebene PIN (HomeRoll-Desk #17)
+    func moveToLocked() async {
+        let t = targets; guard canWrite, !t.isEmpty else { return }
+        guard await LockedFolder.prepare() == .open else {
+            self.error = "Open “Locked Folder” in the sidebar once and enter your PIN first."; return
+        }
+        do {
+            try await api.update(t.map(\.id), ["visibility": "locked"])
+            removeLocally(Set(t.map(\.id)))
+            status = t.count == 1 ? "Moved to Locked Folder" : "\(t.count) moved to Locked Folder"
+        } catch { self.error = error.localizedDescription }
+        if source != .locked { await api.lockSession() }
+    }
+
+    func removeFromLocked() async {
+        let t = targets; guard canWrite, !t.isEmpty else { return }
+        do {
+            try await api.update(t.map(\.id), ["visibility": "timeline"])
+            removeLocally(Set(t.map(\.id)))
         } catch { self.error = error.localizedDescription }
     }
 
