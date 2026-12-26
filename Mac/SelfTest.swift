@@ -194,6 +194,71 @@ enum SelfTest {
         log("Gesperrt: Foto wieder in der Mediathek", back?.visibility == "timeline", back?.visibility ?? "-")
     }
 
+    /// Video: Stelle, Bild für Bild, Bild sichern (von einem ausgeblendeten Video – muss ausgeblendet bleiben), Bearbeitung ebenso.
+    static func videoTest() async {
+        let list = ((try? await api.search(filter: ["type": ["eq": "VIDEO"]], size: 50)) ?? []).filter { ($0.duration ?? 0) > 5000 && $0.originalFileName?.hasPrefix("SLOMO") != true }
+        guard let v = list.first else { log("Video: Testvideo", false); return }
+        lib.select(.videos)
+        _ = await waitFor(20) { !lib.loading && lib.indexPath(v.id) != nil }
+        guard let p = lib.indexPath(v.id) else { log("Video: im Raster", false); return }
+        lib.open(p); await wait(4)
+        // Taste „,“ hält an und geht ein Bild zurück → Leiste mit Zeit erscheint
+        if let w = NSApp.windows.first(where: { $0.isVisible && !($0 is NSPanel) && $0.frame.height > 300 }),
+           let ev = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber,
+                                     context: nil, characters: ",", charactersIgnoringModifiers: ",", isARepeat: false, keyCode: 43) {
+            NSApp.postEvent(ev, atStart: false)
+        }
+        await wait(1.5); snap("60-video-angehalten")
+        guard let url = api.videoURL(v.id) else { return }
+        let player = AVPlayer(playerItem: AVPlayerItem(asset: api.avAsset(url)))
+        player.play(); await wait(3); player.pause(); await wait(0.5)
+        let t0 = player.currentTime().seconds
+        VideoFrames.step(player, 1); await wait(0.4)
+        let t1 = player.currentTime().seconds
+        VideoFrames.step(player, -1); await wait(0.4)
+        let t2 = player.currentTime().seconds
+        let fps = Double((try? await player.currentItem?.asset.loadTracks(withMediaType: .video).first?.load(.nominalFrameRate)) ?? 0)
+        log("Video: ein Bild vor", fps > 0 && t1 > t0 && t1 - t0 < 1.6 / fps, "\(Fmt.precise(t0)) → \(Fmt.precise(t1)), \(fps) Bilder/s")
+        log("Video: ein Bild zurück", t2 < t1, Fmt.precise(t2))
+        lib.closeViewer()
+        // Kopien verborgener Objekte
+        // vorher/nachher vergleichen: eine wiederholte gleiche Bearbeitung kommt aus dem Papierkorb zurück (altes Datum)
+        let start = Date().addingTimeInterval(-30 * 86_400)
+        var before: Set<String> = []
+        func new() async -> [AssetDTO] {
+            var out: [AssetDTO] = []
+            for vis in ["timeline", "archive"] {
+                out += (try? await api.search(filter: ["createdAt": ["gte": ISO8601DateFormatter().string(from: start)], "visibility": ["eq": vis],
+                                                       "trashedAt": ["eq": NSNull()]], size: 500)) ?? []
+            }
+            return out.filter { !before.contains($0.id) }
+        }
+        before = Set(await new().map(\.id))
+        guard let photo = ((try? await api.search(filter: ["type": ["eq": "IMAGE"]], size: 60)) ?? []).last(where: { $0.stack == nil }) else { return }
+        try? await api.update([v.id, photo.id], ["visibility": "archive"])
+        if let hv = try? await api.asset(v.id).asset, let hp = try? await api.asset(photo.id).asset {
+            await VideoFrames.saveAsPhoto(hv, at: 1, lib: lib)
+            let s = EditSession(asset: hp)
+            await s.load()
+            s.state.values[.exposure] = 0.4
+            let edited = try? await s.save()
+            let made = await new()
+            log("Verborgen: Videobild und Bearbeitung", made.count == 2 && made.allSatisfy { $0.visibility == "archive" },
+                made.map { "\($0.originalFileName ?? "?") \($0.visibility ?? "?")" }.joined(separator: ", ") + " err=\(lib.error ?? "-")")
+            if let edited {
+                let r = EditSession(asset: edited)
+                await r.load()
+                _ = try? await r.restore()
+                log("Verborgen: Original wiederhergestellt", (try? await api.asset(photo.id))?.visibility == "archive")
+            }
+        }
+        let rest = await new().map(\.id)
+        if !rest.isEmpty { try? await api.trash(rest) }
+        try? await api.update([v.id, photo.id], ["visibility": "timeline"])
+        log("Video: aufgeräumt", await new().isEmpty)
+        lib.select(.library)
+    }
+
     /// Zoomstufen wechseln: das Foto in der Mitte bleibt im selben Monat sichtbar (HomeRoll-Desk #18).
     static func zoomTest() async {
         _ = await waitFor(20) { !lib.sections.isEmpty }
@@ -448,6 +513,11 @@ enum SelfTest {
         // nur gesperrter Ordner (HomeRoll-Desk #17): FOTOS_SELFTEST_ONLY=locked, PIN des Testkontos in FOTOS_TEST_PIN
         if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "locked" {
             await lockedTest()
+            return finish()
+        }
+        // nur Video Bild für Bild + Verborgenes bleibt verborgen: FOTOS_SELFTEST_ONLY=video
+        if ProcessInfo.processInfo.environment["FOTOS_SELFTEST_ONLY"] == "video" {
+            await videoTest()
             return finish()
         }
         // nur Zoomen hält die Stelle (HomeRoll-Desk #18): FOTOS_SELFTEST_ONLY=zoom

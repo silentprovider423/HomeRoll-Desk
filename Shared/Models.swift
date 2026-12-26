@@ -69,6 +69,7 @@ struct Asset: Identifiable, Hashable, Sendable {
     var addedAt: Date? = nil
     var ownerId: String? = nil
     var isHidden = false             // liegt in „Ausgeblendet“ (Immich „archive“; „hidden“ sind Live-Videoteile)
+    var isLocked = false             // liegt in Immichs „Gesperrtem Ordner“ (visibility „locked“)
     var trashedAt: Date? = nil       // liegt in „Zuletzt gelöscht“ (seit ungefähr)
 
     var isVideo: Bool { !isImage }
@@ -130,9 +131,14 @@ struct AssetDTO: Decodable {
                      livePhotoVideoId: livePhotoVideoId,
                      city: exifInfo?.city, country: exifInfo?.country,
                      addedAt: createdAt.flatMap(DateParsing.wallClock), ownerId: ownerId,
-                     isHidden: visibility == "archive",
+                     isHidden: visibility == "archive", isLocked: visibility == "locked",
                      trashedAt: isTrashed == true ? (updatedAt.flatMap(DateParsing.wallClock) ?? Date()) : nil)
     }
+}
+
+extension AssetDTO {
+    /// Steht in der normalen Mediathek (nicht ausgeblendet, gesperrt, gelöscht oder Videoteil eines Live Photos)
+    var inLibrary: Bool { (visibility ?? "timeline") == "timeline" && isTrashed != true }
 }
 
 struct MemoryDTO: Decodable, Identifiable {
@@ -301,6 +307,14 @@ enum Fmt {
         case 2..<7: return weekday.string(from: d)
         default: return fallback.string(from: d)
         }
+    }
+
+    /// Position mit Hundertstelsekunden wie Apples Spul-Anzeige: 0:03.27 (GitHub #74)
+    static func precise(_ seconds: Double) -> String {
+        let cs = Int((max(0, seconds) * 100).rounded(.down))
+        let s = cs / 100
+        return s >= 3600 ? String(format: "%d:%02d:%02d.%02d", s / 3600, (s % 3600) / 60, s % 60, cs % 100)
+                         : String(format: "%d:%02d.%02d", s / 60, s % 60, cs % 100)
     }
 
     static func duration(_ ms: Int?) -> String {

@@ -88,6 +88,9 @@ struct ViewerView: View {
                 .padding(.leading, 16).padding(.top, 16)
             }
         }
+        .overlay(alignment: .top) {
+            if let a, a.isVideo, let p = videoPlayer, !isUnlocked { VideoFrameBar(asset: a, player: p, lib: lib).padding(.top, 14) }
+        }
         .onAppear {
             lib.focused = a
             if let a { live = LiveMode.get(a.id) }
@@ -233,6 +236,10 @@ struct ViewerView: View {
             }
             return false
         default:
+            // , und ⇧, = ein Bild zurück/vor (← → wechseln das Objekt)
+            if plain, e.keyCode == 43, let p = videoPlayer {
+                VideoFrames.step(p, e.modifierFlags.contains(.shift) ? 1 : -1); return true
+            }
             if e.charactersIgnoringModifiers == "." && plain { Task { await lib.toggleFavorite() }; return true }
             if e.keyCode == 51 && plain && lib.source != .trash { Task { await lib.trash() }; return true }
             return false
